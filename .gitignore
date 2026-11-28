@@ -5,6 +5,7 @@
 
 # build output
 /bin/
+/dist/
 
 # helperscripts for the project
 /scripts

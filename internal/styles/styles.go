@@ -1,10 +1,7 @@
+// Package styles holds the built-in cast of personas, persona groups and
+// moods, plus the logic that merges in user-defined extras from the config
+// and picks who gets to narrate your next commit.
 package styles
-
-import (
-	"math/rand"
-	"sort"
-	"strings"
-)
 
 /* ----------------------------------- */
 /*    GROUP DEFINITIONS & PERSONAS     */
@@ -99,60 +96,11 @@ var Groups = map[string][]string{
 	},
 }
 
-/* Flatten everything into Personas for backward-compat */
-var Personas []string
-
-func init() {
-	seen := make(map[string]bool)
-	for _, list := range Groups {
-		for _, p := range list {
-			l := strings.ToLower(p)
-			if !seen[l] {
-				Personas = append(Personas, p)
-				seen[l] = true
-			}
-		}
-	}
-	sort.Strings(Personas)
-}
-
-/* ----------------------------------- */
-/*            HELPER FUNCS             */
-/* ----------------------------------- */
-
-func Random() string {
-	return Personas[rand.Intn(len(Personas))]
-}
-
-func RandomFromGroup(group string) (string, bool) {
-	if list, ok := Groups[strings.ToLower(group)]; ok && len(list) > 0 {
-		return list[rand.Intn(len(list))], true
-	}
-	return "", false
-}
-
-func GroupNames() []string {
-	var names []string
-	for k := range Groups {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	return names
-}
-
-
-/* ----------------------- moods ------------------------ */
-
+// Moods is the built-in list of moods a persona can be in.
 var Moods = []string{
 	"playful", "sarcastic", "enthusiastic", "melancholic", "dramatic",
 	"epic", "witty", "mysterious", "angry", "poetic",
 	"chaotic", "apathetic", "delusional", "bitter", "eccentric",
 	"confused", "heroic", "unhinged", "gremlin", "sassy",
 	"doomcore", "overconfident", "tragic", "existential",
-
 }
-
-func RandomMood() string {
-	return Moods[rand.Intn(len(Moods))]
-}
-

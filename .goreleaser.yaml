@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+
+project_name: gitr
+
+builds:
+  - id: gitr
+    main: ./cmd/gitr
+    binary: gitr
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Tag }} -X main.commit={{ .ShortCommit }} -X main.date={{ .Date }}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    ignore:
+      - goos: windows
+        goarch: arm64
+
+# Ship raw binaries named gitr-<os>-<arch>(.exe), exactly like the old
+# hand-rolled release did, so every install.sh already out in the wild
+# keeps working.
+archives:
+  - id: raw
+    ids: [gitr]
+    formats: [binary]
+    name_template: "gitr-{{ .Os }}-{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^deps:"
+
+release:
+  prerelease: auto
+  footer: |
+    Install or upgrade:
+
+        curl -fsSL https://raw.githubusercontent.com/Andr0id88/git-randomizer/main/install.sh | bash

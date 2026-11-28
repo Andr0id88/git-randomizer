@@ -1,156 +1,140 @@
-#!/bin/bash
-# One-liner install script for gitr (git-randomizer)
+#!/usr/bin/env bash
+# One-liner installer for gitr (git-randomizer).
+#
+#   curl -fsSL https://raw.githubusercontent.com/Andr0id88/git-randomizer/main/install.sh | bash
+#
+# Environment overrides:
+#   GITR_VERSION       release tag to install, e.g. v1.2.3 (default: latest)
+#   GITR_INSTALL_DIR   where to put the binary (default: $HOME/.local/bin)
+#   GITR_USE_SUDO=1    allow sudo when GITR_INSTALL_DIR is not writable
+#   GITR_DOWNLOAD_BASE base URL for release assets (mirrors and testing)
 
-# --- Configuration ---
+set -euo pipefail
+
 REPO="Andr0id88/git-randomizer"
-BINARY_NAME="gitr" # The name you want the installed binary to have
-INSTALL_DIR_CANDIDATES=(
-    "$HOME/.local/bin"  # Common on Linux, good practice
-    "$HOME/bin"         # Older common practice
-    "/usr/local/bin"    # Common system-wide, might need sudo
-)
-# --- End Configuration ---
+BINARY_NAME="gitr"
+GITR_VERSION="${GITR_VERSION:-}"
+GITR_INSTALL_DIR="${GITR_INSTALL_DIR:-$HOME/.local/bin}"
+GITR_USE_SUDO="${GITR_USE_SUDO:-0}"
+GITR_DOWNLOAD_BASE="${GITR_DOWNLOAD_BASE:-https://github.com/${REPO}/releases/download}"
 
-set -e # Exit on error
-set -o pipefail # Ensure pipes fail correctly
+say() { printf '%s\n' "$*"; }
+die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
-# Function to detect OS and Arch
-get_os_arch() {
-    local os_name arch_name
+need() { command -v "$1" >/dev/null 2>&1 || die "'$1' is required but not installed."; }
+need curl
+need uname
+need mktemp
+
+detect_platform() {
+    local os arch
     case "$(uname -s)" in
-        Linux*)     os_name=linux;;
-        Darwin*)    os_name=darwin;;
-        *)          echo "Unsupported OS: $(uname -s)"; exit 1;;
+        Linux*)  os=linux ;;
+        Darwin*) os=darwin ;;
+        *) die "Unsupported OS: $(uname -s). Windows users: grab gitr-windows-amd64.exe from the releases page." ;;
     esac
-
     case "$(uname -m)" in
-        x86_64)     arch_name=amd64;;
-        aarch64)    arch_name=arm64;; # Linux ARM64
-        arm64)      arch_name=arm64;; # macOS Apple Silicon
-        *)          echo "Unsupported architecture: $(uname -m)"; exit 1;;
+        x86_64 | amd64)  arch=amd64 ;;
+        aarch64 | arm64) arch=arm64 ;;
+        *) die "Unsupported architecture: $(uname -m)" ;;
     esac
-    echo "${os_name}-${arch_name}"
+    printf '%s-%s\n' "$os" "$arch"
 }
 
-# Function to get the latest release tag from GitHub API
-get_latest_release_tag() {
-    # Uses curl and jq (common utils). Falls back if jq is not available.
-    local latest_tag
-    if command -v jq >/dev/null 2>&1; then
-        latest_tag=$(curl --silent "https://api.github.com/repos/$1/releases/latest" | jq -r .tag_name)
+# Resolve the latest tag by following the /releases/latest redirect.
+# No GitHub API call, no jq, no grep -P, no rate limits.
+latest_tag() {
+    local url tag
+    url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest")" \
+        || die "Could not reach GitHub to find the latest release."
+    tag="${url##*/}"
+    case "$tag" in
+        v*) printf '%s\n' "$tag" ;;
+        *) die "Could not determine the latest release (got '$url')." ;;
+    esac
+}
+
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
     else
-        # Fallback if jq is not installed (less robust, relies on GitHub API response order)
-        latest_tag=$(curl --silent "https://api.github.com/repos/$1/releases" | grep -oP '"tag_name": "\K[^"]+' | head -n 1)
+        die "Need sha256sum or shasum to verify the download."
     fi
-
-    if [ -z "$latest_tag" ]; then
-        echo "Could not fetch the latest release tag for $1. Please check the repository or network."
-        exit 1
-    fi
-    echo "$latest_tag"
 }
 
+PLATFORM="$(detect_platform)"
+ASSET="${BINARY_NAME}-${PLATFORM}"
+say "Detected platform: ${PLATFORM}"
 
-OS_ARCH=$(get_os_arch)
-OS_NAME=$(echo "$OS_ARCH" | cut -d'-' -f1)
-ARCH_NAME=$(echo "$OS_ARCH" | cut -d'-' -f2)
-
-echo "Detected OS: $OS_NAME, Arch: $ARCH_NAME"
-
-LATEST_TAG=$(get_latest_release_tag "$REPO")
-echo "Latest release tag: $LATEST_TAG"
-
-DOWNLOAD_FILENAME="${BINARY_NAME}-${OS_NAME}-${ARCH_NAME}"
-if [ "$OS_NAME" = "windows" ]; then # Though this script is primarily for Unix-like
-    DOWNLOAD_FILENAME="${DOWNLOAD_FILENAME}.exe"
-fi
-
-DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${LATEST_TAG}/${DOWNLOAD_FILENAME}"
-
-echo "Downloading $BINARY_NAME from $DOWNLOAD_URL"
-
-# Create a temporary directory for download
-TMP_DIR=$(mktemp -d)
-trap 'rm -rf -- "$TMP_DIR"' EXIT # Clean up temp dir on exit
-
-curl -Lo "${TMP_DIR}/${BINARY_NAME}" "$DOWNLOAD_URL"
-if [ $? -ne 0 ]; then
-    echo "Error: Download failed. Please check the URL or your network connection."
-    exit 1
-fi
-
-echo "Download complete. Making it executable..."
-chmod +x "${TMP_DIR}/${BINARY_NAME}"
-
-# Find a suitable installation directory
-INSTALL_DIR=""
-for dir_candidate in "${INSTALL_DIR_CANDIDATES[@]}"; do
-    if [ -d "$dir_candidate" ] && [ -w "$dir_candidate" ]; then
-        INSTALL_DIR="$dir_candidate"
-        break
-    elif [ ! -d "$dir_candidate" ]; then # Try to create if it doesn't exist (user-owned paths)
-        if [[ "$dir_candidate" == "$HOME/"* ]]; then # Only try to create if it's in $HOME
-            echo "Attempting to create directory: $dir_candidate"
-            if mkdir -p "$dir_candidate"; then
-                if [ -w "$dir_candidate" ]; then
-                    INSTALL_DIR="$dir_candidate"
-                    break
-                fi
-            else
-                echo "Could not create $dir_candidate."
-            fi
-        fi
-    fi
-done
-
-# Fallback for /usr/local/bin if no user-writable path found, might need sudo
-if [ -z "$INSTALL_DIR" ]; then
-    if [ -w "/usr/local/bin" ]; then
-        INSTALL_DIR="/usr/local/bin"
-    else # Attempt with sudo if /usr/local/bin exists but isn't writable by user
-        if command -v sudo >/dev/null 2>&1 && [ -d "/usr/local/bin" ]; then
-            echo "No user-writable install directory found in your PATH."
-            echo "Attempting to install to /usr/local/bin using sudo."
-            echo "Please enter your password if prompted."
-            if sudo mkdir -p "/usr/local/bin" && sudo test -w "/usr/local/bin"; then
-                 sudo mv "${TMP_DIR}/${BINARY_NAME}" "/usr/local/bin/${BINARY_NAME}"
-                 echo ""
-                 echo "$BINARY_NAME installed successfully to /usr/local/bin/${BINARY_NAME}"
-                 echo "You may need to open a new terminal or run 'hash -r' (bash) or 'rehash' (zsh) for the shell to find it."
-                 exit 0 # Successfully installed with sudo
-            else
-                echo "Failed to install to /usr/local/bin even with sudo."
-            fi
-        fi
-    fi
-fi
-
-
-if [ -z "$INSTALL_DIR" ]; then
-    echo "Error: Could not find a writable installation directory from the candidates: ${INSTALL_DIR_CANDIDATES[*]}"
-    echo "Please create one of these directories or ensure it's writable, then try again."
-    echo "Alternatively, you can manually move '${TMP_DIR}/${BINARY_NAME}' to a directory in your PATH."
-    exit 1
-fi
-
-echo "Installing $BINARY_NAME to ${INSTALL_DIR}/${BINARY_NAME}"
-mv "${TMP_DIR}/${BINARY_NAME}" "${INSTALL_DIR}/${BINARY_NAME}"
-
-# Check if the installation directory is in PATH
-if [[ ":$PATH:" != *":${INSTALL_DIR}:"* ]]; then
-    echo ""
-    echo "Warning: Installation directory '${INSTALL_DIR}' is not in your PATH."
-    echo "You will need to add it to your PATH to run '${BINARY_NAME}' directly."
-    echo "You can do this by adding the following line to your shell configuration file"
-    echo "(e.g., ~/.bashrc, ~/.zshrc, ~/.profile, or ~/.config/fish/config.fish):"
-    echo ""
-    echo "  export PATH=\"${INSTALL_DIR}:\$PATH\""
-    echo ""
-    echo "After adding it, open a new terminal or source your config file (e.g., 'source ~/.bashrc')."
+if [ -z "$GITR_VERSION" ]; then
+    GITR_VERSION="$(latest_tag)"
+    say "Latest release: ${GITR_VERSION}"
 else
-    echo ""
-    echo "$BINARY_NAME installed successfully to ${INSTALL_DIR}/${BINARY_NAME}"
-    echo "You may need to open a new terminal or run 'hash -r' (bash) or 'rehash' (zsh) for the shell to find it."
+    say "Requested release: ${GITR_VERSION}"
 fi
 
-echo "Installation complete!"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf -- "$TMP_DIR"' EXIT
+
+BASE_URL="${GITR_DOWNLOAD_BASE}/${GITR_VERSION}"
+say "Downloading ${BASE_URL}/${ASSET}"
+curl -fsSL -o "${TMP_DIR}/${ASSET}" "${BASE_URL}/${ASSET}" \
+    || die "Download failed. Does release ${GITR_VERSION} have an asset named ${ASSET}?"
+curl -fsSL -o "${TMP_DIR}/checksums.txt" "${BASE_URL}/checksums.txt" \
+    || die "Could not download checksums.txt for ${GITR_VERSION}; refusing to install an unverified binary."
+
+EXPECTED="$(awk -v f="$ASSET" '{ n = $2; sub(/^\*/, "", n); if (n == f) { print $1; exit } }' "${TMP_DIR}/checksums.txt")"
+[ -n "$EXPECTED" ] || die "checksums.txt has no entry for ${ASSET}."
+ACTUAL="$(sha256_of "${TMP_DIR}/${ASSET}")"
+if [ "$EXPECTED" != "$ACTUAL" ]; then
+    die "Checksum mismatch for ${ASSET}: expected ${EXPECTED}, got ${ACTUAL}. Not installing."
+fi
+say "Checksum OK (${ACTUAL})"
+
+chmod +x "${TMP_DIR}/${ASSET}"
+TARGET="${GITR_INSTALL_DIR}/${BINARY_NAME}"
+
+install_plain() {
+    mkdir -p "$GITR_INSTALL_DIR" 2>/dev/null || return 1
+    [ -w "$GITR_INSTALL_DIR" ] || return 1
+    # Write to a temp name and rename, so a running gitr is never half-overwritten.
+    cat "${TMP_DIR}/${ASSET}" > "${TARGET}.tmp.$$" || return 1
+    chmod 0755 "${TARGET}.tmp.$$"
+    command mv -f "${TARGET}.tmp.$$" "$TARGET"
+}
+
+if install_plain; then
+    :
+elif [ "$GITR_USE_SUDO" = "1" ] && command -v sudo >/dev/null 2>&1; then
+    say "${GITR_INSTALL_DIR} is not writable; using sudo as requested (GITR_USE_SUDO=1)."
+    sudo mkdir -p "$GITR_INSTALL_DIR"
+    sudo install -m 0755 "${TMP_DIR}/${ASSET}" "$TARGET"
+else
+    rm -f "${TARGET}.tmp.$$" 2>/dev/null || true
+    say "" >&2
+    say "Cannot write to ${GITR_INSTALL_DIR}." >&2
+    say "Pick a directory you own:" >&2
+    say "  curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | GITR_INSTALL_DIR=\"\$HOME/bin\" bash" >&2
+    say "or explicitly allow sudo:" >&2
+    say "  curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | GITR_INSTALL_DIR=/usr/local/bin GITR_USE_SUDO=1 bash" >&2
+    exit 1
+fi
+
+say ""
+say "${BINARY_NAME} ${GITR_VERSION} installed to ${TARGET}"
+
+case ":${PATH}:" in
+    *":${GITR_INSTALL_DIR}:"*)
+        say "Run 'hash -r' (bash) or 'rehash' (zsh) if your shell cannot find it yet." ;;
+    *)
+        say ""
+        say "Heads up: ${GITR_INSTALL_DIR} is not in your PATH. Add this to your shell config:"
+        say ""
+        say "  export PATH=\"${GITR_INSTALL_DIR}:\$PATH\""
+        ;;
+esac
+
+say ""
+say "Installation complete. Your commit messages will never be boring again."
